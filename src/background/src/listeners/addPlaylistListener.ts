@@ -1,6 +1,10 @@
 import { createStore } from "@hls-downloader/core/lib/store/configure-store";
 import { playlistsSlice } from "@hls-downloader/core/lib/store/slices";
-import { isHlsResponse } from "@hls-downloader/core/lib/use-cases";
+import {
+  isHlsResponse,
+  playlistCaptureKey,
+  selectPlaylistCaptureKeys,
+} from "@hls-downloader/core/lib/use-cases";
 import {
   webRequest,
   tabs,
@@ -38,14 +42,13 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
         return;
       }
 
-      const playlistExists =
-        !!store.getState().playlists.playlists[details.url];
-
-      if (playlistExists) {
-        return;
-      }
+      const key = playlistCaptureKey(details.url);
+      const alreadyCaptured = () =>
+        selectPlaylistCaptureKeys(store.getState()).has(key);
+      if (alreadyCaptured()) return;
       const tab = await tabs.get(details.tabId).catch(() => null);
-      if (!tab) return;
+      // Another completion may have captured this rendition during tabs.get().
+      if (!tab || alreadyCaptured()) return;
 
       store.dispatch(
         playlistsSlice.actions.addPlaylist({

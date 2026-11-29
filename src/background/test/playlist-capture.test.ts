@@ -13,6 +13,7 @@ vi.mock("webextension-polyfill", () => ({
 }));
 vi.mock("../src/blocklist", () => ({ isBlocked: browser.blocked }));
 import { addPlaylistListener } from "../src/listeners/addPlaylistListener";
+import { playlistsSlice } from "@hls-downloader/core/lib/store/slices";
 
 describe("playlist capture", () => {
   let store: any;
@@ -48,6 +49,38 @@ describe("playlist capture", () => {
     expect(filter.types).toEqual(
       expect.arrayContaining(["xmlhttprequest", "media"]),
     );
+  });
+
+  it("captures concurrent reloads once, preserves the fetch URI and allows recapture", async () => {
+    let playlists = playlistsSlice.reducer(undefined, { type: "init" });
+    store.getState = () => ({ playlists });
+    store.dispatch.mockImplementation(
+      (action: ReturnType<typeof playlistsSlice.actions.addPlaylist>) => {
+        playlists = playlistsSlice.reducer(playlists, action);
+      },
+    );
+    const base = "https://cdn.example/live.m3u8?rendition=hi&sig=a%2Fb";
+    const first = base + "&_HLS_msn=41&_HLS_part=0";
+    const capture = (url: string) => listener(details(url, "audio/mpegurl"));
+    await Promise.all([
+      capture(first),
+      capture(base + "&_HLS_msn=41&_HLS_part=1"),
+    ]);
+    await capture(base);
+    expect(store.dispatch).toHaveBeenCalledTimes(1);
+    expect(playlists.playlists[first]).toMatchObject({ id: first, uri: first });
+    expect(store.subscribe).toHaveBeenCalledTimes(1);
+
+    await capture(base.replace("rendition=hi", "rendition=lo"));
+    await capture(base.replace("a%2Fb", "other"));
+    expect(store.dispatch).toHaveBeenCalledTimes(3);
+
+    playlists = playlistsSlice.reducer(
+      playlists,
+      playlistsSlice.actions.removePlaylist({ playlistID: first }),
+    );
+    await capture(base);
+    expect(playlists.playlists[base]?.uri).toBe(base);
   });
 
   it.each([
