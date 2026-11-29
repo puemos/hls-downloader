@@ -4,6 +4,7 @@ export * from "./download-single-fragment";
 export * from "./get-fragments-details";
 export * from "./get-levels";
 export * from "./is-hls-response";
+export * from "./playlist-capture-key";
 export * from "./prepare-download-bucket";
 export * from "./write-to-bucket";
 export * from "./write-to-file";
