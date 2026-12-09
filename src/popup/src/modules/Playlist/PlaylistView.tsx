@@ -81,7 +81,7 @@ const PlaylistView = ({
   const [copied, setCopied] = useState<"video" | "audio" | "subtitle" | null>(
     null,
   );
-  const copyTimeout = useRef<NodeJS.Timeout | null>(null);
+  const copyTimeout = useRef<number | null>(null);
   const [showPreview, setShowPreview] = useState(false);
 
   useEffect(() => {
@@ -145,11 +145,11 @@ const PlaylistView = ({
     function copyTrack(kind: "video" | "audio" | "subtitle", uri?: string) {
       if (!uri) return;
       if (copyTimeout.current) {
-        clearTimeout(copyTimeout.current);
+        window.clearTimeout(copyTimeout.current);
       }
       void navigator.clipboard?.writeText(uri);
       setCopied(kind);
-      copyTimeout.current = setTimeout(() => setCopied(null), 1200);
+      copyTimeout.current = window.setTimeout(() => setCopied(null), 1200);
     }
 
     function getVideoDetails(item: Level) {

@@ -99,7 +99,11 @@ const minimatchVersions = new Set(
     ),
   ].map((match) => match[1]),
 );
-assert.deepEqual([...minimatchVersions].sort(), ["11.0.3", "3.1.5"]);
+const modernMinimatchVersion = "11.0.11";
+assert.deepEqual([...minimatchVersions].sort(), [
+  modernMinimatchVersion,
+  "3.1.5",
+]);
 const legacyMatch = require(
   resolve(pnpmStore, "minimatch@3.1.5/node_modules/minimatch"),
 );
@@ -113,7 +117,7 @@ assert.equal(legacyPattern.globParts.length, 1);
 assert(legacyMatch("src/example.ts", "src/**/*.ts"));
 assert(!legacyMatch("src/example.js", "src/**/*.ts"));
 const modernMatch = require(
-  resolve(pnpmStore, "minimatch@11.0.3/node_modules/minimatch"),
+  resolve(pnpmStore, `minimatch@${modernMinimatchVersion}/node_modules/minimatch`),
 );
 assert(modernMatch.minimatch("@scope/package", "@scope/*"));
 assert(!modernMatch.minimatch("other/package", "@scope/*"));
@@ -124,7 +128,7 @@ console.log(
 // Exercise the exact glob resolved by the build cleanup tool, not an old copy
 // left in pnpm's store. Pre-aborted traversal must not read any directory.
 const rimrafRequire = createRequire(require.resolve("rimraf"));
-assert.equal(rimrafRequire("glob/package.json").version, "14.0.2");
+assert.equal(rimrafRequire("glob/package.json").version, "14.0.8");
 const { glob } = rimrafRequire("glob");
 const aborted = new AbortController();
 aborted.abort(new Error("Security check: traversal cancelled"));
