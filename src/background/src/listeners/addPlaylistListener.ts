@@ -14,7 +14,19 @@ import {
 } from "webextension-polyfill";
 import { isBlocked } from "../blocklist";
 
+export const FAILED_RETRY_COOLDOWN_MS = 30_000;
+
 export function addPlaylistListener(store: ReturnType<typeof createStore>) {
+  const failedAtByKey = new Map<string, number>();
+
+  const isCoolingDown = (key: string) => {
+    const failedAt = failedAtByKey.get(key);
+    if (failedAt === undefined) return false;
+    if (Date.now() - failedAt < FAILED_RETRY_COOLDOWN_MS) return true;
+    failedAtByKey.delete(key);
+    return false;
+  };
+
   webRequest.onCompleted.addListener(
     async (details) => {
       if (details.tabId < 0) {
@@ -49,15 +61,46 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
         const state = store.getState();
         const existing = selectPlaylistCapturesByKey(state).get(key);
         if (!existing) {
-          return { capture: true as const, replaceID: null as string | null };
+          return {
+            capture: true as const,
+            removeBeforeAddID: null as string | null,
+            replaceOnReadyID: null as string | null,
+          };
         }
         const status = state.playlists.playlistsStatus?.[existing.id]?.status;
-        const shouldReplace =
-          status === "error" ||
-          (hasHlsSkipDirective(existing.uri) && !incomingIsDelta);
-        return shouldReplace
-          ? { capture: true as const, replaceID: existing.id }
-          : { capture: false as const, replaceID: null as string | null };
+        if (status === "error") {
+          if (isCoolingDown(key)) {
+            return {
+              capture: false as const,
+              removeBeforeAddID: null as string | null,
+              replaceOnReadyID: null as string | null,
+            };
+          }
+          return {
+            capture: true as const,
+            removeBeforeAddID: existing.id,
+            replaceOnReadyID: null as string | null,
+          };
+        }
+        if (hasHlsSkipDirective(existing.uri) && !incomingIsDelta) {
+          if (isCoolingDown(key)) {
+            return {
+              capture: false as const,
+              removeBeforeAddID: null as string | null,
+              replaceOnReadyID: null as string | null,
+            };
+          }
+          return {
+            capture: true as const,
+            removeBeforeAddID: null as string | null,
+            replaceOnReadyID: existing.id,
+          };
+        }
+        return {
+          capture: false as const,
+          removeBeforeAddID: null as string | null,
+          replaceOnReadyID: null as string | null,
+        };
       };
 
       if (!resolveCapture().capture) return;
@@ -67,10 +110,10 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
       const decision = resolveCapture();
       if (!decision.capture) return;
 
-      if (decision.replaceID) {
+      if (decision.removeBeforeAddID) {
         store.dispatch(
           playlistsSlice.actions.removePlaylist({
-            playlistID: decision.replaceID,
+            playlistID: decision.removeBeforeAddID,
           }),
         );
       }
@@ -85,10 +128,20 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
         }),
       );
 
+      const replaceOnReadyID = decision.replaceOnReadyID;
       const unsubscribe = store.subscribe(() => {
-        const status =
-          store.getState().playlists.playlistsStatus?.[details.url]?.status;
+        const state = store.getState();
+        const status = state.playlists.playlistsStatus?.[details.url]?.status;
         if (status === "ready") {
+          failedAtByKey.delete(key);
+          unsubscribe();
+          if (replaceOnReadyID && state.playlists.playlists[replaceOnReadyID]) {
+            store.dispatch(
+              playlistsSlice.actions.removePlaylist({
+                playlistID: replaceOnReadyID,
+              }),
+            );
+          }
           const action = actiobV2 || actiobV3;
           void action.setIcon({
             tabId: tab.id,
@@ -99,8 +152,21 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
               "256": "assets/icons/256-new.png",
             },
           });
+        } else if (status === "error") {
+          failedAtByKey.set(key, Date.now());
           unsubscribe();
-        } else if (!status || status === "error") {
+          if (
+            replaceOnReadyID &&
+            state.playlists.playlists[replaceOnReadyID] &&
+            state.playlists.playlists[details.url]
+          ) {
+            store.dispatch(
+              playlistsSlice.actions.removePlaylist({
+                playlistID: details.url,
+              }),
+            );
+          }
+        } else if (!status) {
           unsubscribe();
         }
       });

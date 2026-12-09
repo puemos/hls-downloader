@@ -12,7 +12,10 @@ vi.mock("webextension-polyfill", () => ({
   action: { setIcon: browser.setIcon },
 }));
 vi.mock("../src/blocklist", () => ({ isBlocked: browser.blocked }));
-import { addPlaylistListener } from "../src/listeners/addPlaylistListener";
+import {
+  addPlaylistListener,
+  FAILED_RETRY_COOLDOWN_MS,
+} from "../src/listeners/addPlaylistListener";
 import { playlistsSlice } from "@hls-downloader/core/lib/store/slices";
 
 describe("playlist capture", () => {
@@ -83,82 +86,165 @@ describe("playlist capture", () => {
     expect(playlists.playlists[base]?.uri).toBe(base);
   });
 
-  it("replaces a failed capture when a later reload for the same rendition arrives", async () => {
-    let playlists = playlistsSlice.reducer(undefined, { type: "init" });
-    store.getState = () => ({ playlists });
-    store.dispatch.mockImplementation((action: any) => {
-      playlists = playlistsSlice.reducer(playlists, action);
-    });
-    const base = "https://cdn.example/live.m3u8?rendition=hi";
-    const first = base + "&_HLS_msn=10&_HLS_part=0";
-    const second = base + "&_HLS_msn=10&_HLS_part=1";
-    const third = base + "&_HLS_msn=10&_HLS_part=2";
-    const capture = (url: string) => listener(details(url, "audio/mpegurl"));
+  it("cools down per rendition after a failed fetch and replaces the failed capture afterward", async () => {
+    vi.useFakeTimers();
+    try {
+      let playlists = playlistsSlice.reducer(undefined, { type: "init" });
+      const subscribers = new Set<() => void>();
+      store.getState = () => ({ playlists });
+      store.subscribe.mockImplementation((fn: () => void) => {
+        subscribers.add(fn);
+        return vi.fn(() => subscribers.delete(fn));
+      });
+      const dispatch = (action: any) => {
+        playlists = playlistsSlice.reducer(playlists, action);
+        for (const fn of [...subscribers]) fn();
+      };
+      store.dispatch.mockImplementation(dispatch);
 
-    await capture(first);
-    expect(playlists.playlists[first]?.uri).toBe(first);
+      const base = "https://cdn.example/live.m3u8?rendition=hi";
+      const otherRendition = "https://cdn.example/live.m3u8?rendition=lo";
+      const first = base + "&_HLS_msn=10&_HLS_part=0";
+      const second = base + "&_HLS_msn=10&_HLS_part=1";
+      const third = base + "&_HLS_msn=10&_HLS_part=2";
+      const capture = (url: string) => listener(details(url, "audio/mpegurl"));
 
-    playlists = playlistsSlice.reducer(
-      playlists,
-      playlistsSlice.actions.fetchPlaylistLevelsFailed({ playlistID: first }),
-    );
-    expect(playlists.playlistsStatus[first]?.status).toBe("error");
+      await capture(first);
+      expect(playlists.playlists[first]?.uri).toBe(first);
 
-    await capture(second);
-    expect(playlists.playlists[first]).toBeUndefined();
-    expect(playlists.playlists[second]).toMatchObject({
-      id: second,
-      uri: second,
-    });
-    expect(playlists.playlistsStatus[second]?.status).toBe("init");
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsFailed({ playlistID: first }),
+      );
+      expect(playlists.playlistsStatus[first]?.status).toBe("error");
 
-    playlists = playlistsSlice.reducer(
-      playlists,
-      playlistsSlice.actions.fetchPlaylistLevelsSuccess({ playlistID: second }),
-    );
-    await capture(third);
-    expect(Object.keys(playlists.playlists)).toEqual([second]);
+      const dispatchesBeforeCooldown = store.dispatch.mock.calls.length;
+      // Repeated reloads of the same URL or rendition during cooldown are skipped.
+      for (let i = 0; i < 4; i++) {
+        await capture(first);
+      }
+      await capture(second);
+      expect(store.dispatch).toHaveBeenCalledTimes(dispatchesBeforeCooldown);
+
+      // Cooldown is scoped per rendition, so another rendition is still captured.
+      await capture(otherRendition);
+      expect(playlists.playlists[otherRendition]?.uri).toBe(otherRendition);
+
+      vi.advanceTimersByTime(FAILED_RETRY_COOLDOWN_MS);
+
+      await capture(second);
+      expect(playlists.playlists[first]).toBeUndefined();
+      expect(playlists.playlists[second]).toMatchObject({
+        id: second,
+        uri: second,
+      });
+      expect(playlists.playlistsStatus[second]?.status).toBe("init");
+
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsSuccess({
+          playlistID: second,
+        }),
+      );
+      await capture(third);
+      expect(Object.keys(playlists.playlists).sort()).toEqual(
+        [otherRendition, second].sort(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("prefers a full playlist over an earlier _HLS_skip delta capture", async () => {
-    let playlists = playlistsSlice.reducer(undefined, { type: "init" });
-    const subscribers = new Set<() => void>();
-    const unsubscribeFns: Array<ReturnType<typeof vi.fn>> = [];
-    store.getState = () => ({ playlists });
-    store.subscribe.mockImplementation((fn: () => void) => {
-      subscribers.add(fn);
-      const unsub = vi.fn(() => subscribers.delete(fn));
-      unsubscribeFns.push(unsub);
-      return unsub;
-    });
-    store.dispatch.mockImplementation((action: any) => {
-      playlists = playlistsSlice.reducer(playlists, action);
-      for (const fn of [...subscribers]) fn();
-    });
+  it("keeps a working _HLS_skip delta capture until the full playlist is ready", async () => {
+    vi.useFakeTimers();
+    try {
+      let playlists = playlistsSlice.reducer(undefined, { type: "init" });
+      const subscribers = new Set<() => void>();
+      store.getState = () => ({ playlists });
+      store.subscribe.mockImplementation((fn: () => void) => {
+        subscribers.add(fn);
+        return vi.fn(() => subscribers.delete(fn));
+      });
+      const dispatch = (action: any) => {
+        playlists = playlistsSlice.reducer(playlists, action);
+        for (const fn of [...subscribers]) fn();
+      };
+      store.dispatch.mockImplementation(dispatch);
 
-    const base = "https://cdn.example/live.m3u8?rendition=hi";
-    const delta1 = base + "&_HLS_msn=20&_HLS_skip=YES";
-    const delta2 = base + "&_HLS_msn=21&_HLS_skip=YES";
-    const full = base + "&_HLS_msn=22";
-    const delta3 = base + "&_HLS_msn=23&_HLS_skip=YES";
-    const capture = (url: string) => listener(details(url, "audio/mpegurl"));
+      const base = "https://cdn.example/live.m3u8?rendition=hi";
+      const delta1 = base + "&_HLS_msn=20&_HLS_skip=YES";
+      const delta2 = base + "&_HLS_msn=21&_HLS_skip=YES";
+      const full1 = base + "&_HLS_msn=22";
+      const full2 = base + "&_HLS_msn=23";
+      const delta3 = base + "&_HLS_msn=24&_HLS_skip=YES";
+      const capture = (url: string) => listener(details(url, "audio/mpegurl"));
 
-    await capture(delta1);
-    expect(Object.keys(playlists.playlists)).toEqual([delta1]);
+      await capture(delta1);
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsSuccess({
+          playlistID: delta1,
+        }),
+      );
+      expect(Object.keys(playlists.playlists)).toEqual([delta1]);
 
-    // Another delta reload is still deduplicated.
-    await capture(delta2);
-    expect(Object.keys(playlists.playlists)).toEqual([delta1]);
+      // Another delta reload is still deduplicated.
+      await capture(delta2);
+      expect(Object.keys(playlists.playlists)).toEqual([delta1]);
 
-    // A full playlist replaces the delta capture and cleans up its subscriber.
-    await capture(full);
-    expect(playlists.playlists[delta1]).toBeUndefined();
-    expect(playlists.playlists[full]).toMatchObject({ id: full, uri: full });
-    expect(unsubscribeFns[0]).toHaveBeenCalledTimes(1);
+      // Full playlist is added while keeping the working delta until ready.
+      await capture(full1);
+      expect(playlists.playlists[delta1]).toMatchObject({
+        id: delta1,
+        uri: delta1,
+      });
+      expect(playlists.playlistsStatus[delta1]?.status).toBe("ready");
+      expect(playlists.playlists[full1]).toMatchObject({
+        id: full1,
+        uri: full1,
+      });
 
-    // Later delta reloads do not replace the full playlist.
-    await capture(delta3);
-    expect(Object.keys(playlists.playlists)).toEqual([full]);
+      // Reloads while the full playlist is still fetching do not start another fetch.
+      const dispatchesWhileFetching = store.dispatch.mock.calls.length;
+      await capture(full2);
+      expect(store.dispatch).toHaveBeenCalledTimes(dispatchesWhileFetching);
+
+      // If the full playlist fetch fails, clean it up and preserve the working delta.
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsFailed({ playlistID: full1 }),
+      );
+      expect(playlists.playlists[full1]).toBeUndefined();
+      expect(playlists.playlists[delta1]).toMatchObject({
+        id: delta1,
+        uri: delta1,
+      });
+      expect(playlists.playlistsStatus[delta1]?.status).toBe("ready");
+
+      // Another full reload during cooldown is skipped.
+      const dispatchesAfterFail = store.dispatch.mock.calls.length;
+      await capture(full2);
+      expect(store.dispatch).toHaveBeenCalledTimes(dispatchesAfterFail);
+
+      // After cooldown, a full playlist succeeds and removes the delta capture.
+      vi.advanceTimersByTime(FAILED_RETRY_COOLDOWN_MS);
+      await capture(full2);
+      expect(playlists.playlists[delta1]).toBeDefined();
+      expect(playlists.playlists[full2]).toBeDefined();
+
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsSuccess({
+          playlistID: full2,
+        }),
+      );
+      expect(playlists.playlists[delta1]).toBeUndefined();
+      expect(playlists.playlists[full2]).toMatchObject({
+        id: full2,
+        uri: full2,
+      });
+
+      // Later delta reloads do not downgrade the full playlist.
+      await capture(delta3);
+      expect(Object.keys(playlists.playlists)).toEqual([full2]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
