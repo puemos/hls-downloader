@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { playlistCaptureKey } from "../src/use-cases/playlist-capture-key";
+import {
+  hasHlsSkipDirective,
+  playlistCaptureKey,
+} from "../src/use-cases/playlist-capture-key";
 
 describe("LL-HLS capture identity", () => {
   const uri = "https://cdn.example/live.m3u8";
@@ -18,5 +21,16 @@ describe("LL-HLS capture identity", () => {
     const url = uri + "?_HLS_pathway=cdn&x=_HLS_msn&sig=%7e#?_HLS_part=2";
     expect(playlistCaptureKey(url)).toBe(url);
     expect(playlistCaptureKey(uri + "#?_HLS_msn=2")).toBe(uri + "#?_HLS_msn=2");
+  });
+
+  it("detects _HLS_skip delivery directives only in the query string", () => {
+    expect(hasHlsSkipDirective(uri + "?_HLS_skip=YES")).toBe(true);
+    expect(hasHlsSkipDirective(uri + "?_HLS_msn=1&_HLS_skip=v2#frag")).toBe(
+      true,
+    );
+    expect(hasHlsSkipDirective(uri + "?_HLS_msn=1&_HLS_part=0")).toBe(false);
+    expect(hasHlsSkipDirective(uri + "?x=_HLS_skip=YES#?_HLS_skip=YES")).toBe(
+      false,
+    );
   });
 });

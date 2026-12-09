@@ -1,5 +1,5 @@
 import { Epic } from "redux-observable";
-import { from, of } from "rxjs";
+import { EMPTY, from, of } from "rxjs";
 import { catchError, filter, map, mergeMap } from "rxjs/operators";
 import { RootAction, RootState } from "../store/root-reducer";
 import { playlistsSlice } from "../store/slices";
@@ -16,7 +16,10 @@ export const fetchPlaylistLevelsEpic: Epic<
   action$.pipe(
     filter(playlistsSlice.actions.fetchPlaylistLevels.match),
     map((action) => action.payload.playlistID),
-    map((playlistID) => store$.value.playlists.playlists[playlistID]!),
+    map((playlistID) => store$.value.playlists.playlists[playlistID]),
+    filter((playlist): playlist is NonNullable<typeof playlist> =>
+      Boolean(playlist)
+    ),
     mergeMap(({ uri, id }) =>
       from(
         getLevelsFactory(loader, parser)(uri, store$.value.config.fetchAttempts)
@@ -36,6 +39,9 @@ export const fetchPlaylistLevelsEpic: Epic<
       )
     ),
     mergeMap(({ playlistID, levels, ok }) => {
+      if (!store$.value.playlists.playlists[playlistID]) {
+        return EMPTY;
+      }
       if (!ok || levels.length === 0) {
         return of(
           playlistsSlice.actions.fetchPlaylistLevelsFailed({

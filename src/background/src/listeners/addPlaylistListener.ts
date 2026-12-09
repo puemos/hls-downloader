@@ -1,9 +1,10 @@
 import { createStore } from "@hls-downloader/core/lib/store/configure-store";
 import { playlistsSlice } from "@hls-downloader/core/lib/store/slices";
 import {
+  hasHlsSkipDirective,
   isHlsResponse,
   playlistCaptureKey,
-  selectPlaylistCaptureKeys,
+  selectPlaylistCapturesByKey,
 } from "@hls-downloader/core/lib/use-cases";
 import {
   webRequest,
@@ -43,12 +44,36 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
       }
 
       const key = playlistCaptureKey(details.url);
-      const alreadyCaptured = () =>
-        selectPlaylistCaptureKeys(store.getState()).has(key);
-      if (alreadyCaptured()) return;
+      const incomingIsDelta = hasHlsSkipDirective(details.url);
+      const resolveCapture = () => {
+        const state = store.getState();
+        const existing = selectPlaylistCapturesByKey(state).get(key);
+        if (!existing) {
+          return { capture: true as const, replaceID: null as string | null };
+        }
+        const status = state.playlists.playlistsStatus?.[existing.id]?.status;
+        const shouldReplace =
+          status === "error" ||
+          (hasHlsSkipDirective(existing.uri) && !incomingIsDelta);
+        return shouldReplace
+          ? { capture: true as const, replaceID: existing.id }
+          : { capture: false as const, replaceID: null as string | null };
+      };
+
+      if (!resolveCapture().capture) return;
       const tab = await tabs.get(details.tabId).catch(() => null);
-      // Another completion may have captured this rendition during tabs.get().
-      if (!tab || alreadyCaptured()) return;
+      if (!tab) return;
+      // Another completion may have captured or replaced this rendition during tabs.get().
+      const decision = resolveCapture();
+      if (!decision.capture) return;
+
+      if (decision.replaceID) {
+        store.dispatch(
+          playlistsSlice.actions.removePlaylist({
+            playlistID: decision.replaceID,
+          }),
+        );
+      }
 
       store.dispatch(
         playlistsSlice.actions.addPlaylist({
@@ -62,7 +87,7 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
 
       const unsubscribe = store.subscribe(() => {
         const status =
-          store.getState().playlists.playlistsStatus[details.url]?.status;
+          store.getState().playlists.playlistsStatus?.[details.url]?.status;
         if (status === "ready") {
           const action = actiobV2 || actiobV3;
           void action.setIcon({
@@ -75,7 +100,7 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
             },
           });
           unsubscribe();
-        } else if (status === "error") {
+        } else if (!status || status === "error") {
           unsubscribe();
         }
       });
