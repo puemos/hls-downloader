@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 5.7.0
+
+- Rename a download before saving it. The selected MP4 or MKV extension is preserved.
+- Refresh the extension's runtime and build dependencies, including the preview player, and update the CI and release actions.
+
 ## 5.5.9
 
 ### Fixes
