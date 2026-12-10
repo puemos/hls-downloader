@@ -81,6 +81,7 @@ export const playlistsSlice: Slice<
       action: PayloadAction<IFetchPlaylistLevelsPayload>
     ) {
       const { playlistID } = action.payload;
+      if (!state.playlistsStatus[playlistID]) return;
       state.playlistsStatus[playlistID]!.status = "fetching";
     },
     fetchPlaylistLevelsSuccess(
@@ -88,6 +89,7 @@ export const playlistsSlice: Slice<
       action: PayloadAction<IFetchPlaylistLevelsSuccessPayload>
     ) {
       const { playlistID } = action.payload;
+      if (!state.playlistsStatus[playlistID]) return;
       state.playlistsStatus[playlistID]!.status = "ready";
     },
     fetchPlaylistLevelsFailed(
@@ -95,6 +97,7 @@ export const playlistsSlice: Slice<
       action: PayloadAction<IFetchPlaylistLevelsFailedPayload>
     ) {
       const { playlistID } = action.payload;
+      if (!state.playlistsStatus[playlistID]) return;
       state.playlistsStatus[playlistID]!.status = "error";
     },
   },
