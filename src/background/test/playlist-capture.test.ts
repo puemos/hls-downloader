@@ -247,6 +247,68 @@ describe("playlist capture", () => {
     }
   });
 
+  it("keeps the cooldown if a full playlist fails before an earlier delta capture becomes ready", async () => {
+    vi.useFakeTimers();
+    try {
+      let playlists = playlistsSlice.reducer(undefined, { type: "init" });
+      const subscribers = new Set<() => void>();
+      store.getState = () => ({ playlists });
+      store.subscribe.mockImplementation((fn: () => void) => {
+        subscribers.add(fn);
+        return vi.fn(() => subscribers.delete(fn));
+      });
+      const dispatch = (action: any) => {
+        playlists = playlistsSlice.reducer(playlists, action);
+        for (const fn of [...subscribers]) fn();
+      };
+      store.dispatch.mockImplementation(dispatch);
+
+      const base = "https://cdn.example/live.m3u8?rendition=hi";
+      const delta = base + "&_HLS_msn=30&_HLS_skip=YES";
+      const full1 = base + "&_HLS_msn=31";
+      const full2 = base + "&_HLS_msn=32";
+      const capture = (url: string) => listener(details(url, "audio/mpegurl"));
+
+      // Delta starts loading, then full arrives before delta finishes.
+      await capture(delta);
+      await capture(full1);
+      expect(Object.keys(playlists.playlists).sort()).toEqual(
+        [delta, full1].sort(),
+      );
+
+      // Full fails first (starts cooldown), then delta finishes as ready.
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsFailed({ playlistID: full1 }),
+      );
+      expect(playlists.playlists[full1]).toBeUndefined();
+      expect(playlists.playlists[delta]).toBeDefined();
+
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsSuccess({
+          playlistID: delta,
+        }),
+      );
+      expect(playlists.playlistsStatus[delta]?.status).toBe("ready");
+
+      // Next full reload during cooldown must still be skipped.
+      const dispatchesAfterDeltaReady = store.dispatch.mock.calls.length;
+      await capture(full2);
+      expect(store.dispatch).toHaveBeenCalledTimes(dispatchesAfterDeltaReady);
+
+      // Once cooldown expires, full retry proceeds and replaces delta on ready.
+      vi.advanceTimersByTime(FAILED_RETRY_COOLDOWN_MS);
+      await capture(full2);
+      dispatch(
+        playlistsSlice.actions.fetchPlaylistLevelsSuccess({
+          playlistID: full2,
+        }),
+      );
+      expect(Object.keys(playlists.playlists)).toEqual([full2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     "application/vnd.apple.mpegurl",
     "application/x-mpegurl",

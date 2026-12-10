@@ -133,7 +133,9 @@ export function addPlaylistListener(store: ReturnType<typeof createStore>) {
         const state = store.getState();
         const status = state.playlists.playlistsStatus?.[details.url]?.status;
         if (status === "ready") {
-          failedAtByKey.delete(key);
+          if (!incomingIsDelta) {
+            failedAtByKey.delete(key);
+          }
           unsubscribe();
           if (replaceOnReadyID && state.playlists.playlists[replaceOnReadyID]) {
             store.dispatch(
