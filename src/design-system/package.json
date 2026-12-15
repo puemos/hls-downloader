@@ -24,7 +24,7 @@
     "@types/react-dom": "19.3.0",
     "@typescript/native": "npm:typescript@7.0.2",
     "jsdom": "31.0.1",
-    "lucide-react": "1.89.0",
+    "lucide-react": "1.91.0",
     "prettier": "3.10.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
