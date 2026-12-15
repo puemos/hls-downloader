@@ -18,12 +18,12 @@
     "test:coverage": "vitest run --coverage --coverage.reporter=json-summary"
   },
   "devDependencies": {
-    "@microsoft/api-extractor": "7.60.2",
+    "@microsoft/api-extractor": "7.61.0",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@typescript/native": "npm:typescript@7.0.2",
-    "jsdom": "31.0.1",
+    "jsdom": "31.2.0",
     "lucide-react": "1.89.0",
     "prettier": "3.10.2",
     "react": "19.3.1",
