@@ -23,11 +23,11 @@
     "fake-indexeddb": "6.2.9",
     "idb": "8.0.4",
     "m3u8-parser": "7.2.1",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "url-toolkit": "2.2.5",
     "uuid": "14.0.3",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   },
   "dependencies": {

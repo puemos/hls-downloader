@@ -63,8 +63,8 @@
     "@vitest/coverage-v8": "5.1.2",
     "badge-maker": "6.0.0",
     "dotenv": "18.0.10",
-    "prettier": "3.10.2",
-    "rimraf": "6.1.4",
-    "web-ext": "10.9.0"
+    "prettier": "3.10.3",
+    "rimraf": "6.1.5",
+    "web-ext": "10.10.0"
   }
 }
